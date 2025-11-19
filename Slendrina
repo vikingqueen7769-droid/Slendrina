@@ -1,0 +1,615 @@
+public class SlendrinaAI : MonoBehaviour
+{
+    public float speed;
+    void Update() {
+        // movement code here
+    }
+}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Slendrina: Prototype</title>
+<style>
+  :root{
+    --bg:#07060a; --panel:#111;
+    --accent:#d9d6e0; --danger:#e04b4b;
+  }
+  html,body{height:100%; margin:0; font-family:Inter, system-ui, sans-serif; background:radial-gradient(circle at 20% 10%, #0b0a0f 0%, #050406 50%); color:var(--accent);}
+  #gameWrap{display:flex; align-items:center; justify-content:center; height:100%;}
+  canvas{background:linear-gradient(#020207,#05050a); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.8); image-rendering: optimizeQuality;}
+  .ui{
+    position:absolute; width:100%; top:0; left:0; pointer-events:none;
+    display:flex; justify-content:center; align-items:flex-start;
+  }
+  #hud{pointer-events:auto; width:920px; margin-top:14px; display:flex; justify-content:space-between;}
+  .panel{background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01)); padding:8px 12px; border-radius:8px; font-size:14px; color:var(--accent); box-shadow:inset 0 1px 0 rgba(255,255,255,.02);}
+  .stat{display:flex; align-items:center; gap:8px;}
+  #messages{position:absolute; left:50%; transform:translateX(-50%); top:70%; width:760px; text-align:center; font-size:18px; pointer-events:none;}
+  #centerPanel{position:absolute; left:50%; transform:translateX(-50%); top:6%; width:680px; text-align:center;}
+  button {background:#141218; color:var(--accent); border:1px solid rgba(255,255,255,0.03); padding:10px 16px; border-radius:6px; cursor:pointer;}
+  #menu{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:linear-gradient(180deg, rgba(0,0,0,.6), rgba(0,0,0,.85)); z-index:8; }
+  #menuCard{background:#0b0b0e; padding:28px; border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.7); width:720px; text-align:center;}
+  h1{margin:0 0 10px 0; font-weight:600; font-size:32px; color:#f6f5fb}
+  p.small{opacity:.7; margin:6px 0 18px;}
+  .controls{display:flex; gap:8px; justify-content:center; margin-top:12px;}
+  footer{position:absolute; bottom:16px; left:50%; transform:translateX(-50%); opacity:.6; font-size:12px;}
+  /* simple responsive */
+  @media (max-width:980px){
+    canvas{width:92vw; height:64vw;}
+    #hud{width:92vw;}
+  }
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <canvas id="game" width="920" height="600"></canvas>
+  <div class="ui">
+    <div id="hud">
+      <div class="panel stat" id="leftPanel">
+        <div id="health">Health: <b id="hp">100</b></div>
+        <div style="width:8px"></div>
+        <div id="stamina">Stamina: <b id="st">100</b></div>
+      </div>
+      <div class="panel stat" id="centerPanel"><div id="levelName">—</div></div>
+      <div class="panel stat" id="rightPanel">
+        <div id="flash">Flash: <b id="flashState">OFF</b></div>
+        <div style="width:8px"></div>
+        <div id="inventory">Items: <b id="items">0</b></div>
+      </div>
+    </div>
+  </div>
+  <div id="messages"></div>
+  <div id="menu">
+    <div id="menuCard">
+      <h1>SLENDRINA — Prototype</h1>
+      <p class="small">A small playable prototype of your horror game. Use WASD / Arrow keys to move. F to toggle flashlight. Shift to sprint. E to interact.</p>
+      <div style="display:flex; gap:12px; justify-content:center; margin-bottom:12px;">
+        <button id="startBtn">Start New Game</button>
+        <button id="howBtn">How to Play</button>
+      </div>
+      <div class="controls"><button id="creditsBtn">Credits</button></div>
+      <p style="margin-top:14px; font-size:12px; opacity:.6">Prototype — no external assets. All visuals are procedural.</p>
+    </div>
+  </div>
+  <footer>Prototype build — use as a base for full game</footer>
+</div>
+
+<script>
+/* -----------------------------
+  Slendrina Prototype Game Code
+  Single-file HTML + JS prototype
+  Controls: WASD/Arrow, Shift, F, E
+--------------------------------*/
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d', {alpha:false});
+const menu = document.getElementById('menu');
+const startBtn = document.getElementById('startBtn');
+const howBtn = document.getElementById('howBtn');
+const creditsBtn = document.getElementById('creditsBtn');
+const messages = document.getElementById('messages');
+const levelName = document.getElementById('levelName');
+const hpEl = document.getElementById('hp');
+const stEl = document.getElementById('st');
+const flashStateEl = document.getElementById('flashState');
+const itemsEl = document.getElementById('items');
+
+let GAME = null;
+
+/* -----------------------------
+  Utility & small audio synth
+--------------------------------*/
+function beep(f=440,d=0.08,vol=0.02){
+  try{
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type='sine'; o.frequency.value = f;
+    g.gain.value = vol;
+    o.connect(g); g.connect(ctx.destination);
+    o.start();
+    o.stop(ctx.currentTime + d);
+  }catch(e){}
+}
+
+/* -----------------------------
+  Game classes & state
+--------------------------------*/
+class Vec { constructor(x,y){this.x=x;this.y=y;}
+  add(v){return new Vec(this.x+v.x,this.y+v.y);}
+  sub(v){return new Vec(this.x-v.x,this.y-v.y);}
+  mul(s){return new Vec(this.x*s,this.y*s);} }
+
+class Player {
+  constructor(x,y){
+    this.pos = new Vec(x,y);
+    this.radius = 10;
+    this.speed = 120; // px per second
+    this.sprintMultiplier = 1.8;
+    this.health = 100;
+    this.stamina = 100;
+    this.flashOn = false;
+    this.items = 0;
+    this.invincible = false;
+  }
+}
+
+class Slendrina {
+  constructor(x,y){
+    this.pos = new Vec(x,y);
+    this.radius = 18;
+    this.state = 'idle'; // idle, stalking, charge, stunned
+    this.cooldown = 0;
+    this.teleCooldown = 0;
+    this.visible = true;
+    this.health = 200;
+  }
+  teleportTo(vec){
+    this.pos = new Vec(vec.x, vec.y);
+  }
+}
+
+/* -----------------------------
+  Level definitions (simple)
+--------------------------------*/
+const LEVELS = [
+  {id:'house', name:'House - The Poisoning', w:1600, h:1000, items:3, enemy:false},
+  {id:'asylum', name:'Blackwood Asylum', w:2000, h:1200, items:5, enemy:true},
+  {id:'forest', name:'The Forest', w:2200, h:1400, items:2, enemy:false},
+  {id:'castle', name:'Castle Nosferato', w:2400, h:1600, items:4, enemy:true},
+  {id:'book', name:'Book Realm', w:1800, h:1100, items:1, enemy:true}
+];
+
+/* -----------------------------
+  Core GAME object
+--------------------------------*/
+class Game {
+  constructor(){
+    this.canvas = canvas;
+    this.ctx = ctx;
+    this.width = canvas.width;
+    this.height = canvas.height;
+    this.keys = {};
+    this.player = new Player(200,300);
+    this.levelIndex = 0;
+    this.level = JSON.parse(JSON.stringify(LEVELS[this.levelIndex]));
+    this.offset = {x:0,y:0};
+    this.enemy = (this.level.enemy) ? new Slendrina(600, 300) : null;
+    this.items = [];
+    this.populateItems();
+    this.last = performance.now();
+    this.running = false;
+    this.cutscene = null;
+    this.messages = [];
+    this.initInput();
+  }
+
+  populateItems(){
+    this.items = [];
+    for(let i=0;i<(this.level.items||0); i++){
+      const sx = 200 + Math.random()*(this.level.w-400);
+      const sy = 200 + Math.random()*(this.level.h-400);
+      this.items.push({pos:new Vec(sx,sy), picked:false, id:`itm${i}`});
+    }
+    itemsEl.innerText = this.player.items;
+  }
+
+  initInput(){
+    window.addEventListener('keydown', e => { this.keys[e.key.toLowerCase()] = true; if(e.key==='Escape') toggleMenu(); });
+    window.addEventListener('keyup', e => { this.keys[e.key.toLowerCase()] = false; });
+  }
+
+  start(){ this.running = true; this.last = performance.now(); requestAnimationFrame(this.loop.bind(this)); }
+  stop(){ this.running = false; }
+
+  pushMessage(text, ms=3000){
+    messages.innerText = text;
+    clearTimeout(this._msgT);
+    this._msgT = setTimeout(()=> { messages.innerText=''; }, ms);
+  }
+
+  changeLevel(index){
+    if(index<0 || index>=LEVELS.length) return;
+    this.levelIndex = index;
+    this.level = JSON.parse(JSON.stringify(LEVELS[this.levelIndex]));
+    this.player.pos = new Vec(200,300);
+    this.player.stamina = 100;
+    this.player.health = Math.min(this.player.health,100);
+    this.enemy = (this.level.enemy) ? new Slendrina(800,400) : null;
+    this.populateItems();
+    this.pushMessage(`Entering: ${this.level.name}`,2500);
+    levelName.innerText = `${this.level.name}`;
+    beep(260,0.06,0.03);
+  }
+
+  update(dt){
+    if(!this.running) return;
+    this.handleInput(dt);
+    this.updateEnemy(dt);
+    this.updateCamera();
+    this.checkPickups();
+    // regen stamina
+    if(!this.keys['shift']) this.player.stamina = Math.min(100, this.player.stamina + dt*12);
+    // check death
+    if(this.player.health<=0){
+      this.running=false;
+      this.pushMessage("You have been taken...",4000);
+      beep(80,0.6,0.06);
+      setTimeout(()=>toggleMenu(),2000);
+    }
+  }
+
+  handleInput(dt){
+    const p = this.player;
+    let move = new Vec(0,0);
+    if(this.keys['w'] || this.keys['arrowup']) move.y -= 1;
+    if(this.keys['s'] || this.keys['arrowdown']) move.y += 1;
+    if(this.keys['a'] || this.keys['arrowleft']) move.x -= 1;
+    if(this.keys['d'] || this.keys['arrowright']) move.x += 1;
+    // normalize
+    if(move.x!==0 || move.y!==0){
+      const mag = Math.sqrt(move.x*move.x + move.y*move.y);
+      move.x /= mag; move.y /= mag;
+      let speed = p.speed;
+      if(this.keys['shift'] && p.stamina>6){
+        speed *= p.sprintMultiplier;
+        p.stamina = Math.max(0, p.stamina - dt*24);
+      }
+      p.pos.x += move.x * speed * dt;
+      p.pos.y += move.y * speed * dt;
+    }
+
+    // toggle flashlight
+    if(this.keys['f'] && !this._fPressed){
+      this._fPressed = true;
+      p.flashOn = !p.flashOn;
+      flashStateEl.innerText = p.flashOn ? 'ON' : 'OFF';
+      beep(p.flashOn?880:440,0.04,0.02);
+      setTimeout(()=>{ this._fPressed = false; }, 180);
+    }
+
+    // interact / pick up
+    if(this.keys['e'] && !this._ePressed){
+      this._ePressed = true;
+      // pick nearest item
+      let nearest = null, nd = 99999;
+      for(const it of this.items) if(!it.picked){
+        const d = distance(it.pos, this.player.pos);
+        if(d<nd){ nd=d; nearest = it; }
+      }
+      if(nearest && nd < 28){
+        nearest.picked = true;
+        this.player.items += 1;
+        itemsEl.innerText = this.player.items;
+        this.pushMessage("Picked up an item", 1800);
+        beep(1000,0.06,0.02);
+      }
+      setTimeout(()=>{ this._ePressed = false; }, 200);
+    }
+  }
+
+  updateEnemy(dt){
+    if(!this.enemy) return;
+    const e = this.enemy;
+    e.cooldown = Math.max(0, e.cooldown - dt);
+    e.teleCooldown = Math.max(0, e.teleCooldown - dt);
+    // Basic stalking: slowly move toward player unless in darkness or stunned
+    // Enemy avoids flashlight cone: when player flash on, enemy stunned if seen
+    const dist = distance(e.pos, this.player.pos);
+    const inLight = this.isInFlashCone(e.pos);
+    // Teleport logic:
+    if(dist > 480 && e.teleCooldown<=0){
+      // teleport near player from behind
+      const angle = Math.atan2(this.player.pos.y - e.pos.y, this.player.pos.x - e.pos.x);
+      const behind = new Vec(this.player.pos.x - Math.cos(angle)*140, this.player.pos.y - Math.sin(angle)*140);
+      e.teleportTo( clampToLevel(behind, this.level) );
+      e.teleCooldown = 3 + Math.random()*3;
+      e.state='stalking';
+      beep(200,0.06,0.03);
+    }
+    // If in flashlight cone -> stunned
+    if(inLight && this.player.flashOn){
+      e.state = 'stunned';
+      e.cooldown = Math.max(e.cooldown, 1.2);
+      // small damage
+      e.health -= dt*10;
+    }
+    if(e.state === 'stunned'){
+      // nothing
+      if(e.cooldown<=0) e.state = 'stalking';
+    } else {
+      // move slowly towards player
+      const dir = new Vec(this.player.pos.x - e.pos.x, this.player.pos.y - e.pos.y);
+      const mag = Math.sqrt(dir.x*dir.x + dir.y*dir.y);
+      if(mag>0.2){
+        dir.x/=mag; dir.y/=mag;
+        const speed = 40 + (dist<180 ? 80 : 10);
+        e.pos.x += dir.x * speed * dt;
+        e.pos.y += dir.y * speed * dt;
+      }
+    }
+
+    // Lunge if close
+    if(dist < 48 && e.cooldown<=0 && e.state!=='stunned'){
+      // attack lunge
+      e.state='charge';
+      e.cooldown = 2.0;
+      // if player in light during lunge, chance to miss
+      if(this.player.flashOn && this.isInFlashCone(this.player.pos)){
+        this.pushMessage("You blinded her for a moment!",1000);
+        this.player.health = Math.max(0,this.player.health - 8);
+      } else {
+        // heavy hit
+        this.player.health = Math.max(0,this.player.health - 28);
+        this.pushMessage("Slendrina got you!",1200);
+        beep(120,0.12,0.04);
+      }
+    }
+    // enemy death
+    if(e.health <= 0){
+      this.pushMessage("Slendrina destabilized... she retreats.",2000);
+      this.enemy = null;
+      beep(1200,0.12,0.04);
+    }
+    // update HUD
+    hpEl.innerText = Math.round(this.player.health);
+  }
+
+  isInFlashCone(point){
+    if(!this.player.flashOn) return false;
+    // define a cone in front based on input direction or mouse (we'll approximate forward as last move)
+    // get vector from player to point
+    const v = new Vec(point.x - this.player.pos.x, point.y - this.player.pos.y);
+    const d = Math.sqrt(v.x*v.x + v.y*v.y);
+    if(d>320) return false;
+    // compute facing direction: based on keyboard last pressed or toward mouse center
+    // fallback: face where player moved last frame; approximate with arrow keys
+    let fx = 1, fy = 0;
+    if(this.keys['arrowleft'] || this.keys['a']) { fx=-1; fy=0; }
+    if(this.keys['arrowup'] || this.keys['w']) { fx=0; fy=-1; }
+    if(this.keys['arrowdown'] || this.keys['s']) { fx=0; fy=1; }
+    const dot = (v.x*fx + v.y*fy) / (d * Math.sqrt(fx*fx+fy*fy));
+    // cone angle ~ cos(40deg) ~ 0.77
+    return dot > 0.5;
+  }
+
+  updateCamera(){
+    // center camera on player but clamp to level bounds
+    const halfW = this.width/2, halfH = this.height/2;
+    let targetX = this.player.pos.x - halfW;
+    let targetY = this.player.pos.y - halfH;
+    targetX = Math.max(0, Math.min(targetX, this.level.w - this.width));
+    targetY = Math.max(0, Math.min(targetY, this.level.h - this.height));
+    this.offset.x += (targetX - this.offset.x) * 0.18;
+    this.offset.y += (targetY - this.offset.y) * 0.18;
+  }
+
+  checkPickups(){
+    // if all items picked -> open exit to next level
+    if(this.items.every(i=>i.picked)){
+      // show exit marker at far right
+      // if player near exit -> level complete
+      const exitPos = new Vec(this.level.w - 110, this.level.h - 120);
+      if(distance(this.player.pos, exitPos) < 48){
+        // level up
+        if(this.levelIndex < LEVELS.length - 1){
+          this.changeLevel(this.levelIndex + 1);
+        } else {
+          this.pushMessage("You reached the end of the prototype. Well done.",4000);
+          this.running = false;
+          setTimeout(()=> toggleMenu(),2000);
+        }
+      }
+    }
+  }
+
+  draw(){
+    const ctx = this.ctx;
+    // clear
+    ctx.fillStyle = '#0b0b0e';
+    ctx.fillRect(0,0,this.width,this.height);
+
+    // draw floor grid area to represent level
+    ctx.save();
+    ctx.translate(-this.offset.x, -this.offset.y);
+
+    // background subtle texture
+    ctx.fillStyle = '#060507';
+    ctx.fillRect(0,0,this.level.w,this.level.h);
+
+    // draw static rects (rooms) - simplistic
+    drawRooms(ctx, this.level);
+
+    // draw items
+    for(const it of this.items){
+      if(it.picked) continue;
+      drawItem(ctx, it.pos.x, it.pos.y);
+    }
+
+    // draw exit if all picked
+    if(this.items.every(i=>i.picked)){
+      drawExit(ctx, this.level.w - 110, this.level.h - 120);
+    }
+
+    // draw enemy
+    if(this.enemy){
+      drawEnemy(ctx, this.enemy.pos.x, this.enemy.pos.y, this.enemy);
+    }
+
+    // draw player
+    drawPlayer(ctx, this.player.pos.x, this.player.pos.y, this.player);
+
+    ctx.restore();
+
+    // draw flashlight cone overlay
+    if(this.player.flashOn){
+      drawFlashlight(ctx, this.player, this.offset);
+    }
+
+    // HUD overlays are DOM elements
+  }
+
+  loop(t){
+    const now = t;
+    const dt = Math.min(0.06, (now - this.last) / 1000);
+    this.last = now;
+    this.update(dt);
+    this.draw();
+    if(this.running) requestAnimationFrame(this.loop.bind(this));
+  }
+}
+
+/* -----------------------------
+  helper draw functions
+--------------------------------*/
+function drawRooms(ctx, level){
+  // draw some abstract rooms & objects
+  ctx.strokeStyle = 'rgba(255,255,255,0.02)';
+  ctx.lineWidth = 1;
+  for(let i=0;i<8;i++){
+    const rw = 200 + (i%4)*240;
+    const rh = 140 + Math.floor(i/4)*260;
+    ctx.fillStyle = i%2? '#070609':'#060507';
+    ctx.fillRect(120 + i*120, 60 + (i%4)*160, rw, rh);
+    ctx.strokeRect(120 + i*120, 60 + (i%4)*160, rw, rh);
+  }
+  // draw simple furniture blobs
+  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  for(let i=0;i<40;i++){
+    ctx.beginPath(); ctx.ellipse(150 + i*50, 120 + (i%7)*100, 20, 12, 0, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+function drawItem(ctx,x,y){
+  ctx.save();
+  ctx.fillStyle = '#ffd86b';
+  ctx.beginPath(); ctx.arc(x,y,8,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x-9,y+8,18,4);
+  ctx.restore();
+}
+function drawExit(ctx,x,y){
+  ctx.save();
+  ctx.fillStyle = '#7af5c3'; ctx.fillRect(x-24,y-48,48,72);
+  ctx.fillStyle = '#030303'; ctx.fillRect(x-20,y-44,40,60);
+  ctx.fillStyle = '#e8fff2'; ctx.fillText('EXIT', x-12, y); ctx.restore();
+}
+function drawPlayer(ctx,x,y,player){
+  ctx.save();
+  ctx.translate(x - player.radius, y - player.radius);
+  // body
+  ctx.fillStyle = '#9fb2ff';
+  ctx.beginPath(); ctx.arc(player.radius, player.radius, player.radius, 0, Math.PI*2); ctx.fill();
+  // outline
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.stroke();
+  // eyes
+  ctx.fillStyle = '#05050a'; ctx.beginPath(); ctx.arc(player.radius-4, player.radius-3, 2,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(player.radius+4, player.radius-3, 2,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function drawEnemy(ctx,x,y,e){
+  ctx.save();
+  // pulsing shadow
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(x,y,8,x,y,80);
+  g.addColorStop(0, 'rgba(255,50,50,0.02)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(x-120,y-120,240,240);
+  ctx.globalCompositeOperation = 'source-over';
+  // body silhouette
+  ctx.fillStyle = '#020001';
+  ctx.beginPath();
+  ctx.ellipse(x, y, e.radius+12, e.radius+26, 0, 0, Math.PI*2);
+  ctx.fill();
+  // pale face
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  ctx.beginPath(); ctx.ellipse(x, y-10, 14, 18, 0, 0, Math.PI*2); ctx.fill();
+  // black eyes
+  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.ellipse(x-6,y-14,3,6,0,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x+6,y-14,3,6,0,0,Math.PI*2); ctx.fill();
+  // open jaw (if aggressive)
+  if(e.state==='charge' || e.state==='stalking'){
+    ctx.fillStyle = 'rgba(0,0,0,0.9)';
+    ctx.beginPath(); ctx.ellipse(x, y+2, 10, 16, 0, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = 'rgba(200,40,40,0.85)'; ctx.fillRect(x-6,y+6,12,3);
+  }
+  ctx.restore();
+}
+function drawFlashlight(ctx, player, offset){
+  // draw a cone of light in screen coordinates
+  // pick facing vector (approx)
+  let fx=1, fy=0;
+  if(GAME.keys['arrowleft'] || GAME.keys['a']) { fx=-1; fy=0; }
+  if(GAME.keys['arrowup'] || GAME.keys['w']) { fx=0; fy=-1; }
+  if(GAME.keys['arrowdown'] || GAME.keys['s']) { fx=0; fy=1; }
+  // screen coordinates
+  const sx = player.pos.x - offset.x;
+  const sy = player.pos.y - offset.y;
+  const ctx2 = ctx;
+  ctx2.save();
+  // dim whole screen slightly
+  ctx2.fillStyle = 'rgba(0,0,0,0.45)'; ctx2.fillRect(0,0,canvas.width,canvas.height);
+  // create cone mask
+  ctx2.globalCompositeOperation = 'destination-out';
+  ctx2.beginPath();
+  const dir = Math.atan2(fy, fx);
+  const spread = Math.PI*0.35;
+  const len = 320;
+  ctx2.moveTo(sx, sy);
+  ctx2.lineTo(sx + Math.cos(dir - spread) * len, sy + Math.sin(dir - spread) * len);
+  ctx2.arc(sx, sy, len, dir - spread, dir + spread, false);
+  ctx2.lineTo(sx, sy);
+  ctx2.fill();
+  // soft light if desired
+  ctx2.globalCompositeOperation = 'lighter';
+  const grad = ctx2.createRadialGradient(sx,sy,20,sx,sy,320);
+  grad.addColorStop(0, 'rgba(255,255,200,0.25)');
+  grad.addColorStop(1, 'rgba(255,255,200,0.0)');
+  ctx2.fillStyle = grad;
+  ctx2.beginPath();
+  ctx2.arc(sx,sy,320,0,Math.PI*2); ctx2.fill();
+  ctx2.restore();
+}
+
+/* -----------------------------
+  small helpers
+--------------------------------*/
+function distance(a,b){ const dx = a.x-b.x, dy=a.y-b.y; return Math.sqrt(dx*dx+dy*dy); }
+function clampToLevel(v, level){ return new Vec(Math.max(80, Math.min(v.x, level.w-80)), Math.max(80, Math.min(v.y, level.h-80))); }
+
+/* -----------------------------
+  Start & UI bindings
+--------------------------------*/
+function toggleMenu(){
+  if(menu.style.display === 'none' || menu.style.opacity==='0'){
+    menu.style.display = 'flex'; menu.style.opacity='1';
+    GAME && (GAME.running = false);
+  } else {
+    menu.style.display = 'flex';
+    menu.style.opacity='1';
+  }
+}
+startBtn.addEventListener('click', ()=>{
+  menu.style.display='none';
+  if(!GAME) GAME = new Game();
+  GAME.changeLevel(0);
+  GAME.start();
+});
+howBtn.addEventListener('click', ()=>{ alert("Controls:\\nWASD / Arrow keys = Move\\nShift = Sprint\\nF = Toggle Flashlight\\nE = Interact/Pick up\\nEscape = Menu"); });
+creditsBtn.addEventListener('click', ()=>{ alert("Prototype by AI; you. Use this code as a base."); });
+
+/* -----------------------------
+  Auto-create game on load for quick testing
+--------------------------------*/
+window.addEventListener('load', ()=>{
+  if(!GAME) GAME = new Game();
+  // keep menu visible until player starts
+});
+
+/* -----------------------------
+  End of prototype
+--------------------------------*/
+</script>
+</body>
+</html>
